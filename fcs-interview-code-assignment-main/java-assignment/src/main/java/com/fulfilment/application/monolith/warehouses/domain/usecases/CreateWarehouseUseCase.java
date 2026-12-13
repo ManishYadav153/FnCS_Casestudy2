@@ -9,6 +9,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.NoSuchElementException;
 
 @ApplicationScoped
 public class CreateWarehouseUseCase implements CreateWarehouseOperation {
@@ -53,7 +54,7 @@ public class CreateWarehouseUseCase implements CreateWarehouseOperation {
               "Warehouse with business unit code '" + warehouse.businessUnitCode + "' already exists");
     }
 
-    Location location = locationResolver.resolveByIdentifier(warehouse.location);
+    Location location = resolveLocation(warehouse.location);
 
     List<Warehouse> allWarehouses = warehouseStore.getAll();
 
@@ -87,5 +88,18 @@ public class CreateWarehouseUseCase implements CreateWarehouseOperation {
     warehouse.archivedAt = null;
 
     warehouseStore.create(warehouse);
+  }
+
+  private Location resolveLocation(String identifier) {
+    Location location;
+    try {
+      location = locationResolver.resolveByIdentifier(identifier);
+    } catch (NoSuchElementException e) {
+      location = null;
+    }
+    if (location == null) {
+      throw new IllegalArgumentException("Location '" + identifier + "' is not a valid location");
+    }
+    return location;
   }
 }

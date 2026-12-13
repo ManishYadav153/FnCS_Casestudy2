@@ -205,11 +205,11 @@ public class CreateWarehouseUseCaseTest {
   }
 
   @Test
-  void propagatesUnknownLocation() {
-    assertThrows(
-        NoSuchElementException.class,
+  void rejectsUnknownLocation() {
+    assertRejected(
+        IllegalArgumentException.class,
+        "Location 'UNKNOWN-001' is not a valid location",
         () -> useCase.create(warehouse("MWH.100", "UNKNOWN-001", 50, 10)));
-    assertTrue(store.created.isEmpty());
   }
 
   @Test

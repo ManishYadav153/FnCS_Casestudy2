@@ -8,11 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fulfilment.application.monolith.warehouses.domain.exceptions.WarehouseNotFoundException;
 import com.fulfilment.application.monolith.warehouses.domain.models.Location;
 import com.fulfilment.application.monolith.warehouses.domain.models.Warehouse;
 import com.fulfilment.application.monolith.warehouses.domain.ports.LocationResolver;
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -26,41 +28,42 @@ public class ReplaceWarehouseUseCaseTest {
           "AMSTERDAM-001", new Location("AMSTERDAM-001", 2, 100),
           "TILBURG-001", new Location("TILBURG-001", 1, 40));
 
+  private static final LocationResolver RESOLVER =
+      identifier -> {
+        Location location = LOCATIONS.get(identifier);
+        if (location == null) {
+          throw new NoSuchElementException("No location found for identifier: " + identifier);
+        }
+        return location;
+      };
+
   private InMemoryWarehouseStore store;
   private ReplaceWarehouseUseCase useCase;
-  private int resolverCalls;
-
   private Warehouse existing;
 
   @BeforeEach
   void setUp() {
-    resolverCalls = 0;
-    LocationResolver resolver =
-        identifier -> {
-          resolverCalls++;
-          return LOCATIONS.get(identifier);
-        };
-
     existing = warehouse("MWH.001", "ZWOLLE-001", 30, 10);
     store = new InMemoryWarehouseStore().with(existing);
-    useCase = new ReplaceWarehouseUseCase(store, resolver);
+    useCase = new ReplaceWarehouseUseCase(store, RESOLVER);
   }
 
   // ---------- happy paths ----------
 
   @Test
-  void replacesWarehouseAtSameLocation() {
+  void archivesOldWarehouseAndCreatesNewOneWithSameBusinessUnitCode() {
     Warehouse replacement = warehouse("MWH.001", "ZWOLLE-001", 40, 10);
 
     useCase.replace(replacement);
 
     assertNotNull(existing.archivedAt, "the old warehouse must be archived");
+    assertEquals(1, store.updated.size());
+    assertSame(existing, store.updated.get(0));
+
+    assertEquals(1, store.created.size(), "the new warehouse must be created, not updated");
+    assertSame(replacement, store.created.get(0));
     assertNotNull(replacement.createdAt);
     assertNull(replacement.archivedAt);
-    assertEquals(2, store.updated.size());
-    assertSame(existing, store.updated.get(0));
-    assertSame(replacement, store.updated.get(1));
-    assertEquals(0, resolverCalls, "location rules are not re-checked when location is unchanged");
   }
 
   @Test
@@ -81,8 +84,15 @@ public class ReplaceWarehouseUseCaseTest {
     useCase.replace(replacement);
 
     assertNotNull(existing.archivedAt);
-    assertEquals(2, store.updated.size());
-    assertEquals(1, resolverCalls);
+    assertSame(replacement, store.created.get(0));
+  }
+
+  @Test
+  void replacedWarehouseDoesNotCountTowardsLimitsAtItsOwnLocation() {
+    // ZWOLLE-001 allows only one warehouse; the one being replaced frees its slot.
+    useCase.replace(warehouse("MWH.001", "ZWOLLE-001", 40, 10));
+
+    assertEquals(1, store.created.size());
   }
 
   @Test
@@ -93,14 +103,14 @@ public class ReplaceWarehouseUseCaseTest {
 
     useCase.replace(warehouse("MWH.001", "TILBURG-001", 40, 10));
 
-    assertEquals(2, store.updated.size());
+    assertEquals(1, store.created.size());
   }
 
   @Test
   void allowsCapacityExactlyEqualToExistingStock() {
     useCase.replace(warehouse("MWH.001", "ZWOLLE-001", 10, 10));
 
-    assertEquals(2, store.updated.size());
+    assertEquals(1, store.created.size());
   }
 
   // ---------- input validation ----------
@@ -167,12 +177,20 @@ public class ReplaceWarehouseUseCaseTest {
         () -> useCase.replace(warehouse("MWH.001", "ZWOLLE-001", 30, -1)));
   }
 
+  @Test
+  void rejectsUnknownLocation() {
+    assertRejected(
+        IllegalArgumentException.class,
+        "Location 'NOWHERE-001' is not a valid location",
+        () -> useCase.replace(warehouse("MWH.001", "NOWHERE-001", 30, 10)));
+  }
+
   // ---------- business rules ----------
 
   @Test
   void rejectsWhenNoWarehouseExistsForBusinessUnitCode() {
     assertRejected(
-        IllegalArgumentException.class,
+        WarehouseNotFoundException.class,
         "No active warehouse found for business unit code 'MWH.999'",
         () -> useCase.replace(warehouse("MWH.999", "ZWOLLE-001", 30, 10)));
   }
@@ -182,9 +200,25 @@ public class ReplaceWarehouseUseCaseTest {
     existing.archivedAt = LocalDateTime.now().minusDays(1);
 
     assertRejected(
-        IllegalArgumentException.class,
+        WarehouseNotFoundException.class,
         "No active warehouse found for business unit code 'MWH.001'",
         () -> useCase.replace(warehouse("MWH.001", "ZWOLLE-001", 30, 10)));
+  }
+
+  @Test
+  void rejectsCapacitySmallerThanExistingStock() {
+    assertRejected(
+        IllegalStateException.class,
+        "New warehouse capacity must accommodate the stock of the warehouse being replaced",
+        () -> useCase.replace(warehouse("MWH.001", "ZWOLLE-001", 9, 9)));
+  }
+
+  @Test
+  void rejectsStockDifferentFromExistingStock() {
+    assertRejected(
+        IllegalStateException.class,
+        "New warehouse stock must match the stock of the warehouse being replaced",
+        () -> useCase.replace(warehouse("MWH.001", "ZWOLLE-001", 30, 11)));
   }
 
   @Test
@@ -208,19 +242,11 @@ public class ReplaceWarehouseUseCaseTest {
   }
 
   @Test
-  void rejectsCapacitySmallerThanExistingStock() {
+  void rejectsCapacityAboveLocationMaximumEvenWhenLocationIsUnchanged() {
     assertRejected(
         IllegalStateException.class,
-        "New warehouse capacity must accommodate the stock of the warehouse being replaced",
-        () -> useCase.replace(warehouse("MWH.001", "ZWOLLE-001", 9, 9)));
-  }
-
-  @Test
-  void rejectsStockDifferentFromExistingStock() {
-    assertRejected(
-        IllegalStateException.class,
-        "New warehouse stock must match the stock of the warehouse being replaced",
-        () -> useCase.replace(warehouse("MWH.001", "ZWOLLE-001", 30, 11)));
+        "Total capacity for location ZWOLLE-001 would exceed maximum of 40",
+        () -> useCase.replace(warehouse("MWH.001", "ZWOLLE-001", 41, 10)));
   }
 
   private void assertRejected(
@@ -229,6 +255,7 @@ public class ReplaceWarehouseUseCaseTest {
     RuntimeException ex = assertThrows(type, call);
     assertEquals(message, ex.getMessage());
     assertTrue(store.updated.isEmpty(), "nothing must be updated when validation fails");
+    assertTrue(store.created.isEmpty(), "nothing must be created when validation fails");
     assertEquals(
         archivedAtBefore, existing.archivedAt, "old warehouse must not change when rejected");
   }

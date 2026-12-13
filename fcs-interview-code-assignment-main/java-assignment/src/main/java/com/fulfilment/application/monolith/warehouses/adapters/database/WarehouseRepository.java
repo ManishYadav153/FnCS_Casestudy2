@@ -16,7 +16,9 @@ public class WarehouseRepository implements WarehouseStore, PanacheRepository<Db
 
   @Override
   public void create(Warehouse warehouse) {
-    persist(DbWarehouse.fromWarehouse(warehouse));
+    DbWarehouse entity = DbWarehouse.fromWarehouse(warehouse);
+    persist(entity);
+    warehouse.id = entity.id;
   }
 
   @Override

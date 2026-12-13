@@ -4,6 +4,9 @@ import java.time.LocalDateTime;
 
 public class Warehouse {
 
+  // technical id assigned by the persistence layer (null until stored)
+  public Long id;
+
   // unique identifier
   public String businessUnitCode;
 

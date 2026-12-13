@@ -1,6 +1,7 @@
 package com.fulfilment.application.monolith.warehouses.adapters.restapi;
 
 import com.fulfilment.application.monolith.warehouses.adapters.database.WarehouseRepository;
+import com.fulfilment.application.monolith.warehouses.domain.exceptions.WarehouseNotFoundException;
 import com.fulfilment.application.monolith.warehouses.domain.usecases.ArchiveWarehouseUseCase;
 import com.fulfilment.application.monolith.warehouses.domain.usecases.CreateWarehouseUseCase;
 import com.fulfilment.application.monolith.warehouses.domain.usecases.ReplaceWarehouseUseCase;
@@ -10,7 +11,11 @@ import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.WebApplicationException;
+import org.jboss.resteasy.reactive.ResponseStatus;
 
 import java.util.List;
 
@@ -30,7 +35,13 @@ public class WarehouseResourceImpl implements WarehouseResource {
     return warehouseRepository.getAll().stream().map(this::toWarehouseResponse).toList();
   }
 
+  // The JAX-RS annotations are repeated here (instead of only being inherited from the generated
+  // interface) so that @ResponseStatus is honoured: the OpenAPI spec requires 201 Created.
   @Override
+  @POST
+  @Produces("application/json")
+  @Consumes("application/json")
+  @ResponseStatus(201)
   @Transactional
   public Warehouse createANewWarehouseUnit(@NotNull Warehouse data) {
     var warehouse = toWarehouseEntity(data);
@@ -95,10 +106,9 @@ public class WarehouseResourceImpl implements WarehouseResource {
 
     try {
       replaceWarehouseUseCase.replace(newWarehouse);
-    } catch (IllegalArgumentException e) {
-      // Treat as not found or invalid input
+    } catch (WarehouseNotFoundException e) {
       throw new WebApplicationException(e.getMessage(), 404);
-    } catch (IllegalStateException e) {
+    } catch (IllegalArgumentException | IllegalStateException e) {
       throw new WebApplicationException(e.getMessage(), 400);
     }
 
@@ -108,6 +118,9 @@ public class WarehouseResourceImpl implements WarehouseResource {
   private Warehouse toWarehouseResponse(
       com.fulfilment.application.monolith.warehouses.domain.models.Warehouse warehouse) {
     var response = new Warehouse();
+    if (warehouse.id != null) {
+      response.setId(String.valueOf(warehouse.id));
+    }
     response.setBusinessUnitCode(warehouse.businessUnitCode);
     response.setLocation(warehouse.location);
     response.setCapacity(warehouse.capacity);
