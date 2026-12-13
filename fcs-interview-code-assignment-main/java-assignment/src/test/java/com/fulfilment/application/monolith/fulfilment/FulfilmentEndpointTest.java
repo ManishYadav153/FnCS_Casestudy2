@@ -12,8 +12,9 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * Exercises the fulfilment endpoint against the seeded data (products 1-3, stores 1-3, warehouses
- * MWH.001, MWH.012, MWH.023). Uses product 2 and store 2 only, which no other test changes.
+ * Exercises the fulfilment endpoint. Uses product 2 and store 2, and creates its own warehouses
+ * (at EINDHOVEN-001 and VETSBY-001) so it does not depend on, or interfere with, the warehouse
+ * tests that share the same database.
  */
 @QuarkusTest
 public class FulfilmentEndpointTest {
@@ -22,47 +23,64 @@ public class FulfilmentEndpointTest {
 
   @Test
   void assignAndRemoveFulfilmentUnits() {
+    createWarehouse("MWH.F01", "EINDHOVEN-001");
+    createWarehouse("MWH.F02", "EINDHOVEN-001");
+    createWarehouse("MWH.F03", "VETSBY-001");
+
     Number firstId =
         given()
             .contentType(ContentType.JSON)
-            .body(assignment(2L, 2L, "MWH.001"))
+            .body(assignment(2L, 2L, "MWH.F01"))
             .when()
             .post(PATH)
             .then()
             .statusCode(201)
             .body("id", notNullValue())
-            .body("warehouseBusinessUnitCode", equalTo("MWH.001"))
+            .body("productId", equalTo(2))
+            .body("storeId", equalTo(2))
+            .body("warehouseBusinessUnitCode", equalTo("MWH.F01"))
             .extract()
             .path("id");
 
-    post(assignment(2L, 2L, "MWH.012"), 201);
+    post(assignment(2L, 2L, "MWH.F02"), 201);
 
     // Product 2 already has 2 warehouses for store 2
-    post(assignment(2L, 2L, "MWH.023"), 400);
+    post(assignment(2L, 2L, "MWH.F03"), 400);
 
     // Duplicate
-    post(assignment(2L, 2L, "MWH.001"), 400);
+    post(assignment(2L, 2L, "MWH.F01"), 400);
 
     // Unknown product / store / warehouse
-    post(assignment(999L, 2L, "MWH.001"), 404);
-    post(assignment(2L, 999L, "MWH.001"), 404);
+    post(assignment(999L, 2L, "MWH.F01"), 404);
+    post(assignment(2L, 999L, "MWH.F01"), 404);
     post(assignment(2L, 2L, "MWH.999"), 404);
 
-    // Missing field
+    // Missing fields, id set by the client
+    post(assignment(null, 2L, "MWH.F01"), 400);
+    post(assignment(2L, null, "MWH.F01"), 400);
     post(assignment(2L, 2L, null), 400);
+    post(assignment(2L, 2L, " "), 400);
+    Map<String, Object> withId = assignment(2L, 2L, "MWH.F01");
+    withId.put("id", 5);
+    post(withId, 422);
 
-    given()
-        .when()
-        .get(PATH + "?storeId=2")
-        .then()
-        .statusCode(200)
-        .body("$", hasSize(2));
+    given().when().get(PATH + "?storeId=2").then().statusCode(200).body("$", hasSize(2));
+    given().when().get(PATH).then().statusCode(200);
 
     given().when().delete(PATH + "/" + firstId).then().statusCode(204);
     given().when().delete(PATH + "/" + firstId).then().statusCode(404);
 
     // A slot was freed, so a different warehouse can now be assigned.
-    post(assignment(2L, 2L, "MWH.023"), 201);
+    post(assignment(2L, 2L, "MWH.F03"), 201);
+  }
+
+  private static void createWarehouse(String businessUnitCode, String location) {
+    Map<String, Object> body = new HashMap<>();
+    body.put("businessUnitCode", businessUnitCode);
+    body.put("location", location);
+    body.put("capacity", 10);
+    body.put("stock", 0);
+    given().contentType(ContentType.JSON).body(body).when().post("warehouse").then().statusCode(201);
   }
 
   private static Map<String, Object> assignment(Long productId, Long storeId, String warehouse) {
